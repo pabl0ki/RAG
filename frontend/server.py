@@ -5,6 +5,8 @@ from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
+from urllib.parse import unquote, quote
+from backend.core.hashing import hash_file
 
 from backend.main import RAGBackend
 from backend.schemas import SearchQuery
@@ -38,6 +40,10 @@ def process(job_id, payload):
         query = SearchQuery(**payload)
         answer = app.ask(query)
         result = answer.model_dump(mode="json")
+        for citation in result["citations"]:
+            doc = app.index_db.get_document(citation["doc_id"])
+            citation["source_org"] = doc["source_org"] if doc else ""
+            citation["filename"] = Path(citation["file_path"]).name
         result["trace"] = app.get_trace(answer.trace_id)
         result["chunks"] = app.get_trace_chunks(answer.trace_id)
     except Exception as exc:
@@ -59,10 +65,21 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         global index_job
-        if self.path not in ("/api/ask", "/api/index"):
+        if self.path not in ("/api/ask", "/api/index", "/api/history/clear"):
             return self.reply({"error": "Не найдено"}, 404)
         if self.headers.get("Origin") not in (None, "http://" + self.headers.get("Host", "")):
             return self.reply({"error": "Недопустимый источник запроса"}, 403)
+        if self.path == "/api/history/clear":
+            app = RAGBackend()
+            try:
+                app.initialize()
+                with app.trace_db.transaction() as conn:
+                    conn.execute("DELETE FROM trace_answers WHERE trace_id IN (SELECT trace_id FROM query_traces WHERE status <> 'processing')")
+                    conn.execute("DELETE FROM trace_chunks WHERE trace_id IN (SELECT trace_id FROM query_traces WHERE status <> 'processing')")
+                    conn.execute("DELETE FROM query_traces WHERE status <> 'processing'")
+                return self.reply({"ok": True})
+            finally:
+                app.shutdown()
         if self.path == "/api/index":
             with lock:
                 if index_job and jobs[index_job]["status"] == "processing":
@@ -100,9 +117,33 @@ class Handler(BaseHTTPRequestHandler):
                 app.initialize()
                 if self.path == "/api/info":
                     docs = app.list_documents()
-                    return self.reply({"version": docs[0]["corpus_ver"] if docs else "Индекс не подготовлен"})
+                    meta = dict(app.index_db.connect().execute("SELECT key,value FROM index_metadata"))
+                    return self.reply({"version": meta.get("version", "Индекс не подготовлен"), "ready": bool(meta), "documents": len(docs)})
                 if self.path == "/api/history":
                     return self.reply(app.trace_db.list_traces())
+                if self.path.startswith("/api/history/"):
+                    trace_id = self.path.rsplit("/", 1)[-1]
+                    trace = app.get_trace(trace_id)
+                    if not trace:
+                        return self.reply({"error": "Запрос не найден"}, 404)
+                    return self.reply({"trace": trace, "chunks": app.get_trace_chunks(trace_id)})
+                if self.path.startswith("/api/document/"):
+                    doc = app.index_db.get_document(unquote(self.path.rsplit("/", 1)[-1]))
+                    if not doc:
+                        return self.reply({"error": "Документ не найден"}, 404)
+                    path = Path(doc["file_path"])
+                    if hash_file(path) != doc["file_sha256"]:
+                        return self.reply({"error": "Документ изменился. Обновите индекс."}, 409)
+                    types = {".pdf": "application/pdf", ".txt": "text/plain; charset=utf-8", ".docx": "application/vnd.openxmlformats-officedocument.wordprocessingml.document"}
+                    body = path.read_bytes()
+                    self.send_response(200)
+                    self.send_header("Content-Type", types.get(path.suffix.lower(), "application/octet-stream"))
+                    self.send_header("Content-Disposition", "inline; filename*=UTF-8''" + quote(path.name))
+                    self.send_header("X-Content-Type-Options", "nosniff")
+                    self.send_header("Content-Length", str(len(body)))
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
                 if self.path.startswith("/api/fragment/"):
                     cid = self.path.rsplit("/", 1)[-1]
                     chunk = app.get_chunk(cid)
@@ -114,7 +155,7 @@ class Handler(BaseHTTPRequestHandler):
             finally:
                 app.shutdown()
             return self.reply({"error": "Не найдено"}, 404)
-        files = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
+        files = {"/demo_questions.json": ("demo_questions.json", "application/json"), "/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"), "/style.css": ("style.css", "text/css")}
         if self.path not in files:
             return self.reply({"error": "Не найдено"}, 404)
         name, mime = files[self.path]

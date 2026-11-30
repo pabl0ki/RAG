@@ -7,6 +7,35 @@ from backend.modules.ingest import IngestionReport
 
 
 class WebTests(unittest.TestCase):
+    def test_document_serves_full_file(self):
+        import tempfile
+        from pathlib import Path
+        from backend.core.hashing import hash_file
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / 'source.txt'
+            path.write_text('Full document with multiple paragraphs', encoding='utf8')
+            with patch('frontend.server.RAGBackend') as backend:
+                backend.return_value.index_db.get_document.return_value = {
+                    'file_path': str(path), 'file_sha256': hash_file(path)}
+                h = self.handler('/api/document/DOC-1')
+                h.do_GET()
+                self.assertEqual(h.code, 200)
+                self.assertEqual(h.wfile.getvalue(), path.read_bytes())
+                path.write_text('changed', encoding='utf8')
+                h = self.handler('/api/document/DOC-1')
+                h.do_GET()
+                self.assertEqual(h.code, 409)
+
+    def test_history_details_include_chunks(self):
+        with patch('frontend.server.RAGBackend') as backend:
+            backend.return_value.get_trace.return_value = {'trace_id': 'abc'}
+            backend.return_value.get_trace_chunks.return_value = [{'chunk_id': 'x', 'rerank_score': .8}]
+            h = self.handler('/api/history/abc')
+            h.do_GET()
+            data = json.loads(h.wfile.getvalue())
+            self.assertEqual(data['chunks'][0]['chunk_id'], 'x')
+            backend.return_value.get_trace.assert_called_with('abc')
+
     def test_index_request_is_deduplicated(self):
         with patch('frontend.server.index_job', None), patch('frontend.server.threading.Thread') as worker:
             first = self.handler('/api/index')
