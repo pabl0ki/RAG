@@ -15,3 +15,37 @@ function render(a) {
 async function history(){try{const rows=await api('/api/history');const box=$('history-list');box.replaceChildren();for(const r of rows){const d=node('details','',box);node('summary',`${r.question} · ${r.check_date} · ${labels[r.status]||r.status}`,d);node('pre',JSON.stringify(r,null,2),d);}if(!rows.length)node('p','Запросов пока нет',box);}catch(e){$('history-list').textContent=e.message;}}
 $('query').onsubmit=async e=>{e.preventDefault();$('submit').disabled=true;const box=$('result');box.className='processing';box.replaceChildren();node('h2','Обработка запроса',box);node('progress','',box);const timer=node('p','',box);const start=performance.now();const interval=setInterval(()=>timer.textContent=`Поиск и формирование ответа · ${((performance.now()-start)/1000).toFixed(1)} с`,100);try{const job=await api('/api/ask',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:$('question').value,check_date:$('date').value||null})});let a;do{await new Promise(r=>setTimeout(r,250));a=await api('/api/jobs/'+job.id);}while(a.status==='processing');render(a);history();}catch(err){render({status:'error',answer:err.message});}finally{clearInterval(interval);$('submit').disabled=false;}};
 $('close').onclick=()=>$('source').close();$('history').ontoggle=()=>{if($('history').open)history();};api('/api/info').then(x=>$('version').textContent='Корпус '+x.version).catch(e=>$('version').textContent=e.message);
+async function refreshVersion() {
+ const info = await api('/api/info');
+ $('version').textContent = 'Корпус ' + info.version;
+}
+$('index').onclick = async () => {
+ const button = $('index');
+ const status = $('index-status');
+ button.disabled = true;
+ const started = performance.now();
+ status.textContent = 'Индексация документов…';
+ const timer = setInterval(() => {
+  status.textContent = `Индексация документов · ${((performance.now() - started) / 1000).toFixed(0)} с`;
+ }, 1000);
+ try {
+  const job = await api('/api/index', {method: 'POST'});
+  let result;
+  do {
+   await new Promise(resolve => setTimeout(resolve, 500));
+   result = await api('/api/jobs/' + job.id);
+  } while (result.status === 'processing');
+  clearInterval(timer);
+  if (result.status === 'error') {
+   throw Error(result.error || result.report.errors.join('\n'));
+  }
+  const report = result.report;
+  status.textContent = `Индекс готов. Обновлено документов — ${report.indexed_documents}, без изменений — ${report.skipped_unchanged}, фрагментов — ${report.total_chunks}.`;
+  await refreshVersion();
+ } catch (error) {
+  status.textContent = 'Ошибка индексации. ' + error.message;
+ } finally {
+  clearInterval(timer);
+  button.disabled = false;
+ }
+};

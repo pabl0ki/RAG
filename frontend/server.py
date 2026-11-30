@@ -1,16 +1,34 @@
 """Локальный HTTP-интерфейс нормативного поиска."""
 import json
 import threading
+from dataclasses import asdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from uuid import uuid4
 
 from backend.main import RAGBackend
 from backend.schemas import SearchQuery
+from backend.prepare_corpus import prepare
 
 ROOT = Path(__file__).parent
 jobs = {}
 lock = threading.Lock()
+index_job = None
+
+
+def process_index(job_id):
+    app = RAGBackend()
+    try:
+        app.initialize()
+        prepare()
+        report = app.ingest()
+        result = {"status": "error" if report.errors else "ready", "report": asdict(report)}
+    except Exception as exc:
+        result = {"status": "error", "error": str(exc)}
+    finally:
+        app.shutdown()
+    with lock:
+        jobs[job_id] = result
 
 
 def process(job_id, payload):
@@ -40,10 +58,22 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(body)
 
     def do_POST(self):
-        if self.path != "/api/ask":
+        global index_job
+        if self.path not in ("/api/ask", "/api/index"):
             return self.reply({"error": "Не найдено"}, 404)
         if self.headers.get("Origin") not in (None, "http://" + self.headers.get("Host", "")):
             return self.reply({"error": "Недопустимый источник запроса"}, 403)
+        if self.path == "/api/index":
+            with lock:
+                if index_job and jobs[index_job]["status"] == "processing":
+                    return self.reply({"id": index_job}, 202)
+                if len(jobs) >= 500:
+                    return self.reply({"error": "Перезапустите сервер для очистки очереди"}, 503)
+                index_job = uuid4().hex
+                job_id = index_job
+                jobs[job_id] = {"status": "processing"}
+            threading.Thread(target=process_index, args=(job_id,), daemon=True).start()
+            return self.reply({"id": job_id}, 202)
         try:
             size = int(self.headers.get("Content-Length", 0))
             if not 0 < size <= 32000:
