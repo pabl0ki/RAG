@@ -48,6 +48,7 @@ BM25_TOP_K: Final[int] = 50           # kolichestvo kandidatov iz FTS5
 VECTOR_TOP_K: Final[int] = 50         # kolichestvo kandidatov iz vektornogo poiska
 HYBRID_TOP_K: Final[int] = 20         # posle RRF sliyaeniya
 RERANK_TOP_K: Final[int] = 10         # posle reranker-a
+CITATIONS_TOP_K: Final[int] = 5       # skolko istochnikov pokazyvat v otvete
 
 BM25_SCORE_THRESHOLD: Final[float] = 0.0
 VEC_SCORE_THRESHOLD: Final[float] = 0.3
