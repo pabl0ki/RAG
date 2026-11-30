@@ -1,84 +1,41 @@
-"""Модуль трассировки запросов (этап 6 — скелет).
+import json
 
-Назначение: записывать и читать журналы трассировки (вопрос, дата, версия корпуса,
-фильтры, ID фрагментов, оценки, длительность, статус, версии моделей).
+from backend.core.database import trace_db
+from backend.schemas import TraceRecord, TraceChunkRecord, TraceStatus
 
-Интерфейс для реализации:
-    start_trace(...) -> TraceRecord
-    log_trace_chunk(trace_id, chunk_id, ...) -> None
-    finish_trace(trace_id, status) -> None
-    get_trace(trace_id) -> dict | None
-"""
-
-from __future__ import annotations
-
-from dataclasses import dataclass, field
-from enum import Enum
-from typing import Any
+TraceChunkLink = TraceChunkRecord
 
 
-class TraceStatus(str, Enum):
-    READY = "ready"
-    NEEDS_CLARIFICATION = "needs_clarification"
-    NO_GROUNDS = "no_grounds"
-    CONFLICT = "conflict"
-    ERROR = "error"
+def start_trace(question, check_date, corpus_ver, status=TraceStatus.PROCESSING,
+                duration_ms=0, filters=None, cfg=None, *, database=None):
+    record = TraceRecord(question=question, check_date=check_date, corpus_ver=corpus_ver,
+                         status=status, duration_ms=duration_ms,
+                         filters_json=json.dumps(filters or {}, ensure_ascii=False),
+                         cfg_json=json.dumps(cfg or {}, ensure_ascii=False))
+    (database or trace_db).insert_trace(record)
+    return record
 
 
-@dataclass
-class TraceRecord:
-    trace_id: str
-    question: str
-    check_date: str
-    corpus_ver: str
-    status: TraceStatus
-    duration_ms: int
-    filters_json: str
-    cfg_json: str
-    created_at: str = field(default_factory=lambda: __import__("datetime").datetime.utcnow().isoformat())
+def log_trace_chunk(link, *, database=None):
+    (database or trace_db).insert_trace_chunk(link)
 
 
-@dataclass
-class TraceChunkLink:
-    trace_id: str
-    chunk_id: str
-    doc_id: str
-    edition: str
-    bm25_score: float | None = None
-    vec_score: float | None = None
-    rrf_score: float | None = None
-    rerank_score: float | None = None
-    used_in_ans: bool = False
+def finish_trace(trace_id, status, *, database=None, answer=None, elapsed_ms=0, used=()):
+    db = database or trace_db
+    with db.transaction() as conn:
+        conn.execute("UPDATE query_traces SET status=?, duration_ms=? WHERE trace_id=?",
+                     (TraceStatus(status).value, elapsed_ms, trace_id))
+        for cid in used:
+            conn.execute("UPDATE trace_chunks SET used_in_ans=1 WHERE trace_id=? AND chunk_id=?",
+                         (trace_id, cid))
+        if answer:
+            conn.execute("INSERT OR REPLACE INTO trace_answers VALUES (?,?)",
+                         (trace_id, answer.model_dump_json()))
 
 
-def start_trace(
-    question: str,
-    check_date: str,
-    corpus_ver: str,
-    status: TraceStatus,
-    duration_ms: int,
-    filters: dict[str, Any],
-    cfg: dict[str, Any],
-) -> TraceRecord:
-    """Создать запись трассировки (FR-9)."""
-    raise NotImplementedError("Реализация на этапе 6")
+def get_trace(trace_id, *, database=None):
+    return (database or trace_db).get_trace(trace_id)
 
 
-def log_trace_chunk(link: TraceChunkLink) -> None:
-    """Записать связь трассировки с найденным фрагментом."""
-    raise NotImplementedError("Реализация на этапе 6")
-
-
-def finish_trace(trace_id: str, status: TraceStatus) -> None:
-    """Обновить статус трассировки после завершения обработки."""
-    raise NotImplementedError("Реализация на этапе 6")
-
-
-def get_trace(trace_id: str) -> dict | None:
-    """Получить запись трассировки по ID."""
-    raise NotImplementedError("Реализация на этапе 6")
-
-
-def get_trace_chunks(trace_id: str) -> list[dict]:
-    """Получить все фрагменты, связанные с трассировкой."""
-    raise NotImplementedError("Реализация на этапе 6")
+def get_trace_chunks(trace_id, *, database=None):
+    return (database or trace_db).list_trace_chunks(trace_id)

@@ -1,0 +1,6 @@
+<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Нормативный поиск</title><link rel="stylesheet" href="/style.css"></head><body>
+<header><strong>Нормативный поиск</strong><span id="version"></span></header>
+<main><section><h1>Задайте вопрос</h1><form id="query"><label for="question">Вопрос по документам</label><textarea id="question" rows="4" required maxlength="12000" placeholder="Кому сообщить о превышении лимита ликвидности?"></textarea><div class="controls"><div><label for="date">Дата проверки</label><input type="date" id="date"><small>Без даты используются редакции, действующие сегодня.</small></div><button id="submit" type="submit">⌕ Найти ответ</button></div></form></section>
+<section id="result" aria-live="polite"><p class="muted">Задайте вопрос, чтобы получить ответ с подтверждающими источниками.</p></section>
+<details id="history"><summary>История запросов</summary><div id="history-list"></div></details></main>
+<dialog id="source"><button id="close" aria-label="Закрыть фрагмент">Закрыть</button><h2>Фрагмент источника</h2><pre id="fragment"></pre></dialog><script src="/app.js"></script></body></html>

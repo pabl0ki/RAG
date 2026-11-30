@@ -8,30 +8,22 @@
 
 from __future__ import annotations
 
-import json
 import os
-import shutil
+import re
+import tempfile
 import sqlite3
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
 from backend.config import (
-    CORPUS_VER,
-    DATA_DIR,
-    EMBEDDINGS_PATH,
     INDEX_DB_PATH,
-    INDEX_TMP_DIR,
     SCHEMA_SQL_PATH,
     TRACES_DB_PATH,
-    ingest_cfg_hash,
 )
 from backend.schemas import (
     ChunkRecord,
     DocumentRecord,
-    RAGAnswer,
-    SearchQuery,
-    SearchResult,
     TraceChunkRecord,
     TraceRecord,
     TraceStatus,
@@ -140,11 +132,15 @@ class IndexDatabase:
         with self.transaction() as conn:
             conn.execute(
                 """
-                INSERT OR REPLACE INTO chunks (
+                INSERT INTO chunks (
                     chunk_id, doc_id, edition, section_ref, page_num,
                     quote_text, chunk_text, embedding_idx
                 ) VALUES (:chunk_id, :doc_id, :edition, :section_ref, :page_num,
                           :quote_text, :chunk_text, :embedding_idx)
+                ON CONFLICT(chunk_id) DO UPDATE SET doc_id=excluded.doc_id,
+                    edition=excluded.edition, section_ref=excluded.section_ref,
+                    page_num=excluded.page_num, quote_text=excluded.quote_text,
+                    chunk_text=excluded.chunk_text, embedding_idx=excluded.embedding_idx
                 """,
                 chunk.model_dump(),
             )
@@ -192,7 +188,10 @@ class IndexDatabase:
             JOIN documents d ON d.doc_id = c.doc_id
             WHERE chunks_fts MATCH ?
         """
-        params: list[Any] = [query]
+        tokens = re.findall(r"[^\W_]+", query, re.UNICODE)
+        if not tokens:
+            return []
+        params: list[Any] = ["chunk_text : (" + " OR ".join(f'"{t}"' for t in tokens) + ")"]
 
         if edition_filter:
             sql += " AND c.edition = ?"
@@ -224,30 +223,27 @@ class IndexDatabase:
         if not new_db_path.exists():
             raise FileNotFoundError(f"Новый индекс не найден: {new_db_path}")
 
-        tmp_target = self.db_path.with_suffix(self.db_path.suffix + ".new")
-        try:
-            shutil.move(str(new_db_path), str(tmp_target))
-            os.replace(str(tmp_target), str(self.db_path))
-        except Exception:
-            # При ошибке пытаемся восстановить временный файл
-            if tmp_target.exists():
-                try:
-                    shutil.move(str(tmp_target), str(new_db_path))
-                except Exception:
-                    pass
-            raise
+        with closing(sqlite3.connect(new_db_path)) as candidate:
+            if candidate.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                raise ValueError("Повреждённый индекс")
+            candidate.execute("SELECT embedding_idx FROM chunks LIMIT 1")
+            candidate.execute("SELECT corpus_ver FROM documents LIMIT 1")
+            candidate.execute("SELECT rowid FROM chunks_fts LIMIT 1")
+            if candidate.execute("PRAGMA foreign_key_check").fetchone():
+                raise ValueError("Нарушена связность индекса")
+        self.close()
+        os.replace(new_db_path, self.db_path)
 
     def begin_rebuild(self) -> Path:
-        """Создаёт временную БД для пересборки. Возвращает путь к временному файлу."""
-        INDEX_TMP_DIR.mkdir(parents=True, exist_ok=True)
-        tmp_db = INDEX_TMP_DIR / f"index_rebuild_{CORPUS_VER}.db"
-        if tmp_db.exists():
-            tmp_db.unlink()
-        # Инициализируем пустую схему во временной БД
-        tmp = IndexDatabase(tmp_db)
-        tmp._init_schema()
-        tmp.close()
-        return tmp_db
+        """Каждая сборка получает собственный файл на том же томе, что и индекс."""
+        with tempfile.NamedTemporaryFile(dir=self.db_path.parent, suffix=".db", delete=False) as f:
+            path = Path(f.name)
+        tmp = IndexDatabase(path)
+        try:
+            tmp.connect()
+        finally:
+            tmp.close()
+        return path
 
     def commit_rebuild(self, tmp_db_path: Path) -> None:
         """Завершает пересборку: атомарно заменяет рабочий индекс."""

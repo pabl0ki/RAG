@@ -1,0 +1,59 @@
+__pycache__/
+*.py[cod]
+/corpus/DOC-*.pdf
+/data/.tmp/
+
+# Virtual environments
+venv/
+ENV/
+.venv/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Python tooling and test output
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+.hypothesis/
+.coverage
+.coverage.*
+htmlcov/
+coverage.xml
+*.egg-info/
+build/
+dist/
+
+# Local configuration and secrets
+.env
+.env.*
+!.env.example
+!.env.sample
+
+# Rebuildable indexes and request logs
+/data/*.db
+/data/*.db-*
+/data/*.db.*
+/data/*.sqlite
+/data/*.sqlite3
+/data/*.npy
+/data/*.npz
+
+# Downloaded model weights and offline dependencies
+/models/
+/wheelhouse/
+
+# Frontend dependencies and test artifacts
+node_modules/
+playwright-report/
+test-results/
+
+# Local logs and operating system metadata
+*.log
+.DS_Store
+Thumbs.db
+Desktop.ini

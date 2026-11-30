@@ -99,3 +99,13 @@ CREATE TRIGGER IF NOT EXISTS "chunks_au" AFTER UPDATE ON "chunks" BEGIN
   INSERT INTO "chunks_fts"(chunks_fts, rowid, chunk_id, chunk_text) VALUES ('delete', old.embedding_idx, old.chunk_id, old.chunk_text);
   INSERT INTO "chunks_fts" (rowid, chunk_id, chunk_text) VALUES (new.embedding_idx, new.chunk_id, new.chunk_text);
 END;
+
+
+CREATE TABLE IF NOT EXISTS chunk_vectors (
+    chunk_id TEXT PRIMARY KEY REFERENCES chunks(chunk_id) ON DELETE CASCADE,
+    vector BLOB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS index_metadata (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS trace_answers (
+    trace_id TEXT PRIMARY KEY REFERENCES query_traces(trace_id), answer_json TEXT NOT NULL
+);

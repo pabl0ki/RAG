@@ -6,18 +6,19 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime, timezone
 from enum import Enum
 from typing import Any
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 # ---------------------------------------------------------------------------
 # Статусы обработки запроса (соответствуют NFR-8, query_traces.status)
 # ---------------------------------------------------------------------------
 class TraceStatus(str, Enum):
+    PROCESSING = "processing"
     READY = "ready"               # готовый ответ с цитатами
     NEEDS_CLARIFICATION = "needs_clarification"  # требуется уточнение
     NO_GROUNDS = "no_grounds"     # недостаточно оснований в корпусе
@@ -42,7 +43,7 @@ class DocumentRecord(BaseModel):
     file_sha256: str = Field(..., description="SHA-256 содержимого файла")
     ingest_cfg_hash: str = Field(..., description="Хеш настроек чанкинга и версии embedder-а")
     corpus_ver: str = Field(..., description="Версия корпуса")
-    indexed_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    indexed_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 # ---------------------------------------------------------------------------
@@ -67,8 +68,23 @@ class SearchQuery(BaseModel):
     check_date: str | None = Field(
         None, description="Дата проверки (ISO-8601). Если None — используется дата запроса."
     )
-    top_k: int = Field(default=10, description="Максимальное количество фрагментов в ответе")
+    top_k: int = Field(default=10, ge=1, description="Максимальное количество фрагментов в ответе")
     corpus_ver: str | None = Field(None, description="Версия корпуса для поиска")
+
+
+    @field_validator("question")
+    @classmethod
+    def validate_question(cls, value: str) -> str:
+        if not value.strip():
+            raise ValueError("Введите вопрос")
+        return value.strip()
+
+    @field_validator("check_date")
+    @classmethod
+    def validate_date(cls, value: str | None) -> str | None:
+        if value is not None and date.fromisoformat(value).isoformat() != value:
+            raise ValueError("Дата должна быть в формате YYYY-MM-DD")
+        return value
 
 
 # ---------------------------------------------------------------------------
@@ -101,7 +117,7 @@ class TraceRecord(BaseModel):
     duration_ms: int
     filters_json: str  # JSON с применёнными фильтрами и списком редакций
     cfg_json: str      # JSON с настройками поиска, версиями моделей
-    created_at: str = Field(default_factory=lambda: datetime.utcnow().isoformat())
+    created_at: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
 
 
 class TraceChunkRecord(BaseModel):
@@ -120,6 +136,8 @@ class TraceChunkRecord(BaseModel):
 # Ответ RAG (собирается генератором, возвращается фронтенду)
 # ---------------------------------------------------------------------------
 class Citation(BaseModel):
+    chunk_id: str = ""
+    source_uri: str = ""
     doc_id: str
     title: str
     edition: str
@@ -155,4 +173,4 @@ def new_trace_id() -> str:
 
 
 def now_iso() -> str:
-    return datetime.utcnow().isoformat()
+    return datetime.now(timezone.utc).isoformat()

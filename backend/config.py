@@ -63,6 +63,12 @@ LLM_MODEL: Final[str] | None = None   # lokalnaia LLM cherez Ollama (optsionalno
 # ---------------------------------------------------------------------------
 # Флаги окружения
 # ---------------------------------------------------------------------------
+FRAGMENT_PORT = int(os.environ.get("RAG_FRAGMENT_PORT", "8765"))
+MODEL_PROFILE = os.environ.get("RAG_MODEL_PROFILE", "builtin")
+if MODEL_PROFILE not in {"builtin", "neural"}:
+    raise ValueError("RAG_MODEL_PROFILE: builtin или neural")
+MODEL_DIR = Path(os.environ.get("RAG_MODEL_DIR", str(ROOT_DIR / "models")))
+
 USE_GPU: Final[bool] = False          # GPU ne obiazatelnyi dlia bazovogo proto-tipa (NFR-1)
 OFFLINE_MODE: Final[bool] = True      # rabota bez interneta (NFR-1)
 
@@ -89,5 +95,5 @@ def ingest_cfg_hash() -> str:
     """
     import hashlib
 
-    cfg = f"{CHUNK_SIZE}|{CHUNK_OVERLAP}|{EMBEDDER_MODEL}|{CORPUS_VER}"
+    cfg = f"{CHUNK_SIZE}|{CHUNK_OVERLAP}|{CHUNK_SEPARATORS}|{EMBEDDER_MODEL}|{CORPUS_VER}"
     return hashlib.sha256(cfg.encode("utf-8")).hexdigest()[:16]
